@@ -2,9 +2,9 @@ export type Role = 'admin' | 'manager' | 'customer';
 
 export interface AuthUser {
   id: string;
-  name: string;
   email: string;
   role: Role;
+  isActive: boolean;
 }
 
 declare global {
