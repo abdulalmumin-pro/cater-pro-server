@@ -1,10 +1,12 @@
 import { Router, type Request, type Response } from 'express';
 import { requireRole, verifyJWT } from '../middlewares/auth';
 import categoryRoutes from '../modules/category/category.routes';
+import packageRoutes from '../modules/package/package.routes';
 
 const router = Router();
 
 router.use('/categories', categoryRoutes);
+router.use('/packages', packageRoutes);
 
 router.get('/health', (_req: Request, res: Response) => {
   res.status(200).json({
