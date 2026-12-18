@@ -6,7 +6,10 @@ import {
   createPackage,
   deleteOwnedPackage,
   getOwnedPackage,
+  getPublicPackage,
+  listFeaturedPackages,
   listOwnedPackages,
+  listPublicPackages,
   removeMenuItem,
   updateMenuItem,
   updateOwnedPackage,
@@ -20,11 +23,20 @@ import {
 
 const router = Router();
 
+router.get('/', listPublicPackages);
+router.get('/featured', listFeaturedPackages);
+router.get('/mine', verifyJWT, requireRole('manager'), listOwnedPackages);
+router.get(
+  '/mine/:id',
+  verifyJWT,
+  requireRole('manager'),
+  getOwnedPackage,
+);
+router.get('/:id', getPublicPackage);
+
 router.use(verifyJWT, requireRole('manager'));
 
 router.post('/', validate(createPackageSchema), createPackage);
-router.get('/', listOwnedPackages);
-router.get('/:id', getOwnedPackage);
 router.put('/:id', validate(updatePackageSchema), updateOwnedPackage);
 router.delete('/:id', deleteOwnedPackage);
 

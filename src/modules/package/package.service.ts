@@ -1,18 +1,22 @@
 import {
   ObjectId,
   type Collection,
+  type Filter,
+  type FilterOperators,
+  type Sort,
   type UpdateFilter,
   type WithId,
 } from 'mongodb';
 import { getDb } from '../../config/db';
 import { ApiError } from '../../utils/ApiError';
-import type {
-  CreateMenuItemInput,
-  CreatePackageInput,
-  FoodCategory,
-  MenuItemInput,
-  UpdateMenuItemInput,
-  UpdatePackageInput,
+import {
+  listPackagesQuerySchema,
+  type CreateMenuItemInput,
+  type CreatePackageInput,
+  type FoodCategory,
+  type MenuItemInput,
+  type UpdateMenuItemInput,
+  type UpdatePackageInput,
 } from './package.schema';
 
 export interface MenuItem {
@@ -46,12 +50,37 @@ export interface DeletePackageResult {
   softDeleted: boolean;
 }
 
+export interface PublicPackageListResult {
+  data: PackageWithId[];
+  total: number;
+  page: number;
+  totalPages: number;
+}
+
+export type PublicPackageDetail = PackageWithId & {
+  manager: Record<string, unknown> | null;
+};
+
 const PACKAGES_COLLECTION = 'packages';
 const CATEGORIES_COLLECTION = 'categories';
 const BOOKINGS_COLLECTION = 'bookings';
+const MANAGER_COLLECTIONS = ['managers', 'users', 'user'];
 
 function packages(): Collection<Package> {
   return getDb().collection<Package>(PACKAGES_COLLECTION);
+}
+
+let indexesPromise: Promise<string[]> | null = null;
+
+export async function ensurePackageIndexes(): Promise<string[]> {
+  if (!indexesPromise) {
+    indexesPromise = Promise.all([
+      packages().createIndex({ name: 1 }),
+      packages().createIndex({ categoryId: 1 }),
+    ]);
+  }
+
+  return indexesPromise;
 }
 
 function toObjectId(value: string, label: string): ObjectId {
@@ -109,6 +138,8 @@ export async function createPackage(
   managerId: string,
   input: CreatePackageInput,
 ): Promise<PackageWithId> {
+  await ensurePackageIndexes();
+
   const categoryId = new ObjectId(input.categoryId);
   await assertCategoryExists(categoryId);
 
@@ -133,6 +164,167 @@ export async function createPackage(
   const { insertedId } = await packages().insertOne(pkg);
 
   return { ...pkg, _id: insertedId };
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function formatZodIssues(
+  issues: Array<{ path: PropertyKey[]; message: string }>,
+): string {
+  return issues
+    .map((issue) => {
+      const path = issue.path.join('.');
+      return path ? `${path}: ${issue.message}` : issue.message;
+    })
+    .join(', ');
+}
+
+async function resolveCategoryId(category: string): Promise<ObjectId | null> {
+  if (ObjectId.isValid(category)) {
+    return new ObjectId(category);
+  }
+
+  const doc = await getDb()
+    .collection(CATEGORIES_COLLECTION)
+    .findOne(
+      { $or: [{ slug: category }, { name: category }] },
+      { projection: { _id: 1 } },
+    );
+
+  return doc ? (doc._id as ObjectId) : null;
+}
+
+async function findManagerInfo(
+  managerId: string,
+): Promise<Record<string, unknown> | null> {
+  const db = getDb();
+  const conditions: Record<string, unknown>[] = [
+    { _id: managerId },
+    { id: managerId },
+    { userId: managerId },
+  ];
+
+  if (ObjectId.isValid(managerId)) {
+    const objectId = new ObjectId(managerId);
+    conditions.push({ _id: objectId }, { userId: objectId });
+  }
+
+  const query = { $or: conditions };
+  const projection = {
+    password: 0,
+    passwordHash: 0,
+    token: 0,
+    secret: 0,
+  };
+
+  for (const collectionName of MANAGER_COLLECTIONS) {
+    const manager = await db
+      .collection(collectionName)
+      .findOne(query, { projection });
+
+    if (manager) {
+      return manager as Record<string, unknown>;
+    }
+  }
+
+  return null;
+}
+
+export async function listPublicPackages(
+  rawQuery: unknown,
+): Promise<PublicPackageListResult> {
+  const parsedQuery = listPackagesQuerySchema.safeParse(rawQuery);
+
+  if (!parsedQuery.success) {
+    throw new ApiError(400, formatZodIssues(parsedQuery.error.issues));
+  }
+
+  await ensurePackageIndexes();
+
+  const { search, category, minPrice, maxPrice, sort, page, limit } =
+    parsedQuery.data;
+
+  const filter: Filter<Package> = {
+    isActive: true,
+    isDeleted: { $ne: true },
+  };
+
+  if (search) {
+    filter.name = { $regex: escapeRegExp(search), $options: 'i' };
+  }
+
+  if (category) {
+    const categoryId = await resolveCategoryId(category);
+
+    if (!categoryId) {
+      return { data: [], total: 0, page, totalPages: 0 };
+    }
+
+    filter.categoryId = categoryId;
+  }
+
+  if (minPrice !== undefined || maxPrice !== undefined) {
+    const priceFilter: FilterOperators<number> = {};
+
+    if (minPrice !== undefined) priceFilter.$gte = minPrice;
+    if (maxPrice !== undefined) priceFilter.$lte = maxPrice;
+
+    filter.pricePerPerson = priceFilter;
+  }
+
+  const sortOptions: Record<string, Sort> = {
+    price_asc: { pricePerPerson: 1 },
+    price_desc: { pricePerPerson: -1 },
+    newest: { createdAt: -1 },
+  };
+
+  const [data, total] = await Promise.all([
+    packages()
+      .find(filter)
+      .sort(sortOptions[sort])
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .toArray(),
+    packages().countDocuments(filter),
+  ]);
+
+  return {
+    data,
+    total,
+    page,
+    totalPages: Math.ceil(total / limit),
+  };
+}
+
+export async function listFeaturedPackages(): Promise<PackageWithId[]> {
+  await ensurePackageIndexes();
+
+  return packages()
+    .find({ isActive: true, isDeleted: { $ne: true }, isFeatured: true })
+    .sort({ createdAt: -1 })
+    .limit(6)
+    .toArray();
+}
+
+export async function getPublicPackage(
+  packageId: string,
+): Promise<PublicPackageDetail> {
+  const _id = toObjectId(packageId, 'package');
+  const pkg = await packages().findOne({
+    _id,
+    isActive: true,
+    isDeleted: { $ne: true },
+  });
+
+  if (!pkg) {
+    throw new ApiError(404, 'Package not found');
+  }
+
+  const manager = await findManagerInfo(pkg.managerId);
+
+  return { ...pkg, manager };
 }
 
 export async function listOwnedPackages(

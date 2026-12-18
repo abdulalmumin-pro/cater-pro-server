@@ -88,6 +88,47 @@ export const updateMenuItemSchema = z
     message: 'At least one field is required',
   });
 
+const optionalQueryString = z.preprocess(
+  (value) => (value === '' ? undefined : value),
+  z.string().trim().min(1).max(150).optional(),
+);
+
+const optionalQueryNumber = z.preprocess(
+  (value) => (value === '' ? undefined : value),
+  z.coerce.number().nonnegative().optional(),
+);
+
+export const listPackagesQuerySchema = z
+  .object({
+    search: optionalQueryString,
+    category: optionalQueryString,
+    minPrice: optionalQueryNumber,
+    maxPrice: optionalQueryNumber,
+    sort: z
+      .preprocess(
+        (value) => (value === '' ? undefined : value),
+        z.enum(['price_asc', 'price_desc', 'newest']).optional(),
+      )
+      .default('newest'),
+    page: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z.coerce.number().int().min(1).default(1),
+    ),
+    limit: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z.coerce.number().int().min(1).max(100).default(12),
+    ),
+  })
+  .refine(
+    (data) =>
+      data.minPrice === undefined ||
+      data.maxPrice === undefined ||
+      data.minPrice <= data.maxPrice,
+    { message: 'minPrice must be less than or equal to maxPrice', path: ['minPrice'] },
+  );
+
+export type ListPackagesQuery = z.infer<typeof listPackagesQuerySchema>;
+
 export type CreatePackageInput = z.infer<typeof createPackageSchema>;
 export type UpdatePackageInput = z.infer<typeof updatePackageSchema>;
 export type MenuItemInput = z.infer<typeof menuItemInputSchema>;

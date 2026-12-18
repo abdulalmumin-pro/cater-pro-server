@@ -21,6 +21,42 @@ function getManagerId(req: Request): string {
   return req.user.id;
 }
 
+export const listPublicPackages = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  const result = await packageService.listPublicPackages(req.query);
+
+  res.status(200).json({
+    success: true,
+    ...result,
+  });
+};
+
+export const listFeaturedPackages = async (
+  _req: Request,
+  res: Response,
+): Promise<void> => {
+  const packages = await packageService.listFeaturedPackages();
+
+  res.status(200).json({
+    success: true,
+    data: packages,
+  });
+};
+
+export const getPublicPackage = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  const pkg = await packageService.getPublicPackage(getParam(req, 'id'));
+
+  res.status(200).json({
+    success: true,
+    data: pkg,
+  });
+};
+
 export const createPackage = async (
   req: Request,
   res: Response,
