@@ -29,6 +29,13 @@ const categoryFields = {
 
 export const createCategorySchema = z.object(categoryFields);
 
+export const categoryIdParamSchema = z.object({
+  id: z
+    .string()
+    .trim()
+    .regex(/^[a-f\d]{24}$/i, 'Invalid category id'),
+});
+
 export const updateCategorySchema = z
   .object(categoryFields)
   .partial()

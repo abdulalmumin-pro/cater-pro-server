@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { requireRole, verifyJWT } from '../../middlewares/auth';
-import { validate } from '../../middlewares/validate';
+import { validate, validateParams } from '../../middlewares/validate';
 import {
   createCategory,
   deleteCategory,
@@ -8,6 +8,7 @@ import {
   updateCategory,
 } from './category.controller';
 import {
+  categoryIdParamSchema,
   createCategorySchema,
   updateCategorySchema,
 } from './category.schema';
@@ -28,10 +29,17 @@ router.put(
   '/:id',
   verifyJWT,
   requireRole('admin'),
+  validateParams(categoryIdParamSchema),
   validate(updateCategorySchema),
   updateCategory,
 );
 
-router.delete('/:id', verifyJWT, requireRole('admin'), deleteCategory);
+router.delete(
+  '/:id',
+  verifyJWT,
+  requireRole('admin'),
+  validateParams(categoryIdParamSchema),
+  deleteCategory,
+);
 
 export default router;

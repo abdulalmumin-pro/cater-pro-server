@@ -72,6 +72,24 @@ const packageFields = {
 
 export const createPackageSchema = z.object(packageFields);
 
+export const packageIdParamSchema = z.object({
+  id: z
+    .string()
+    .trim()
+    .regex(/^[a-f\d]{24}$/i, 'Invalid package id'),
+});
+
+export const packageMenuItemParamsSchema = z.object({
+  id: z
+    .string()
+    .trim()
+    .regex(/^[a-f\d]{24}$/i, 'Invalid package id'),
+  menuItemId: z
+    .string()
+    .trim()
+    .regex(/^[a-f\d]{24}$/i, 'Invalid menu item id'),
+});
+
 export const updatePackageSchema = z
   .object(packageFields)
   .partial()

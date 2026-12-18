@@ -10,14 +10,25 @@ export async function connectDB(): Promise<Db> {
   }
 
   if (!env.mongodbUri) {
-    throw new Error('MONGODB_URI is not defined');
+    throw new Error(
+      'MONGODB_URI is not defined. Set it in your .env file or environment variables.',
+    );
   }
 
-  client = new MongoClient(env.mongodbUri);
-  await client.connect();
-  db = client.db();
+  const mongoClient = new MongoClient(env.mongodbUri);
+  client = mongoClient;
 
-  return db;
+  try {
+    await mongoClient.connect();
+    db = mongoClient.db();
+
+    return db;
+  } catch (error) {
+    db = null;
+    client = null;
+    await mongoClient.close().catch(() => undefined);
+    throw error;
+  }
 }
 
 export function getDb(): Db {

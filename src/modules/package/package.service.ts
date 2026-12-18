@@ -213,10 +213,19 @@ async function findManagerInfo(
 
   const query = { $or: conditions };
   const projection = {
-    password: 0,
-    passwordHash: 0,
-    token: 0,
-    secret: 0,
+    _id: 1,
+    name: 1,
+    email: 1,
+    phone: 1,
+    image: 1,
+    avatar: 1,
+    businessName: 1,
+    businessDescription: 1,
+    address: 1,
+    city: 1,
+    area: 1,
+    website: 1,
+    role: 1,
   };
 
   for (const collectionName of MANAGER_COLLECTIONS) {

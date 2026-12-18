@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { requireRole, verifyJWT } from '../../middlewares/auth';
-import { validate } from '../../middlewares/validate';
+import { validate, validateParams } from '../../middlewares/validate';
 import {
   addMenuItem,
   createPackage,
@@ -17,6 +17,8 @@ import {
 import {
   createMenuItemSchema,
   createPackageSchema,
+  packageIdParamSchema,
+  packageMenuItemParamsSchema,
   updateMenuItemSchema,
   updatePackageSchema,
 } from './package.schema';
@@ -30,26 +32,42 @@ router.get(
   '/mine/:id',
   verifyJWT,
   requireRole('manager'),
+  validateParams(packageIdParamSchema),
   getOwnedPackage,
 );
-router.get('/:id', getPublicPackage);
+router.get('/:id', validateParams(packageIdParamSchema), getPublicPackage);
 
 router.use(verifyJWT, requireRole('manager'));
 
 router.post('/', validate(createPackageSchema), createPackage);
-router.put('/:id', validate(updatePackageSchema), updateOwnedPackage);
-router.delete('/:id', deleteOwnedPackage);
+router.put(
+  '/:id',
+  validateParams(packageIdParamSchema),
+  validate(updatePackageSchema),
+  updateOwnedPackage,
+);
+router.delete(
+  '/:id',
+  validateParams(packageIdParamSchema),
+  deleteOwnedPackage,
+);
 
 router.post(
   '/:id/menu-items',
+  validateParams(packageIdParamSchema),
   validate(createMenuItemSchema),
   addMenuItem,
 );
 router.put(
   '/:id/menu-items/:menuItemId',
+  validateParams(packageMenuItemParamsSchema),
   validate(updateMenuItemSchema),
   updateMenuItem,
 );
-router.delete('/:id/menu-items/:menuItemId', removeMenuItem);
+router.delete(
+  '/:id/menu-items/:menuItemId',
+  validateParams(packageMenuItemParamsSchema),
+  removeMenuItem,
+);
 
 export default router;
