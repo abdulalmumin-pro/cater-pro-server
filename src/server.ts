@@ -1,10 +1,17 @@
-import express from "express";
-import app from "./app";
+import app from './app';
+import { env } from './config/env';
+import { connectDB } from './config/db';
 
-const port = 8000;
+async function start(): Promise<void> {
+  try {
+    await connectDB();
+    app.listen(env.port, () => {
+      console.log(`Server is running on http://localhost:${env.port}`);
+    });
+  } catch (error) {
+    console.error('Failed to start server:', error);
+    process.exit(1);
+  }
+}
 
-const server = app.listen(port, () => {
-  console.log(
-    `Server is running on http://localhost:${port}`,
-  );
-});
+void start();
