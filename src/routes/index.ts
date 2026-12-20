@@ -5,11 +5,18 @@ import bookingRoutes, {
 } from '../modules/booking/booking.routes';
 import categoryRoutes from '../modules/category/category.routes';
 import packageRoutes from '../modules/package/package.routes';
+import paymentRoutes, {
+  adminPaymentRoutes,
+  managerPaymentRoutes,
+} from '../modules/payment/payment.routes';
 
 const router = Router();
 
 router.use('/bookings', bookingRoutes);
+router.use('/payments', paymentRoutes);
+router.use('/manager/payments', managerPaymentRoutes);
 router.use('/manager', managerBookingRoutes);
+router.use('/admin/transactions', adminPaymentRoutes);
 router.use('/categories', categoryRoutes);
 router.use('/packages', packageRoutes);
 

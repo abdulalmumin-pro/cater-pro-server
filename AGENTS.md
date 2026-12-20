@@ -3,31 +3,43 @@
 ## Project
 CaterPro — catering service management platform (Bangladesh, currency BDT). Roles: `admin`, `manager` (catering manager), `customer`. Default signup role: `customer`.
 
-This repo is `cater-pro-server`, an early Express 5 + TypeScript scaffold. Only `src/app.ts` and `src/server.ts` contain code; most files under `src/`, `scripts/seed.ts`, `.env*`, `README.md`, and `vercel.json` are empty placeholders. Target stack adds MongoDB native driver and `zod`, which are not in `package.json` yet.
+`cater-pro-server` is an Express 5 + TypeScript + MongoDB native driver + zod backend. Implemented modules: `category`, `package`, `booking`, `payment` (scaffold). Other `src/modules/*` files (admin, ai, notification, profile, review, stats, branch) are empty scaffold. The Next.js client is a separate sibling repo (`../cater-pro-client`).
+
+Mounted route groups: `/api/categories`, `/api/packages`, `/api/bookings`, `/api/payments`, `/api/manager/{bookings,events,payments}`, `/api/admin/transactions`.
 
 ## Business rules (never violate)
-1. Packages have fixed `pricePerPerson` and `minGuests`. Menu items are embedded in the package document; there is no separate menu collection/page.
-2. Booking total = `package.pricePerPerson` (read from DB) x `guestCount`. Never trust price/total from the client.
-3. Booking status flow: `Pending -> Confirmed` (manager accepts) or `Rejected`/`Cancelled`. `Confirmed -> Preparation -> In Progress -> Completed`. Customer can cancel only while `Pending`.
-4. No quotation, negotiation, advance, or partial payment. Customer pays the full amount only after status is `Completed`.
-5. `paymentStatus`: `Unpaid / Pending / Paid / Failed / Refunded`. Only backend payment verification may set `Paid`; managers/admins can never mark `Paid` manually.
-6. Only one successful payment per booking.
+1. Packages have fixed `pricePerPerson` and `minGuests`; menu items are embedded in the package document (no separate menu collection).
+2. Booking total = DB `package.pricePerPerson` x `guestCount`; store a `packageSnapshot` (package name, price, menu items, etc.) at booking time. Never trust price/total from the client. Deleting a package with bookings must be a soft delete (`isActive=false`, `isDeleted=true`); otherwise hard delete.
+3. Booking status flow: `Pending -> Confirmed` (manager accepts) or `Rejected`/`Cancelled`; `Confirmed -> Preparation -> In Progress -> Completed` (manager). Customer can cancel only while `Pending`. All transitions live in `src/modules/booking/booking.state.ts` (`canTransition(from, to, actorRole)`), drafted with `// TODO(manual)`.
+4. No quotation, negotiation, advance, or partial payment. Full payment only after booking status is `Completed`.
+5. Booking `paymentStatus`: `Unpaid / Pending / Paid / Failed / Refunded`; payment records: `Pending / Paid / Failed / Refunded`. Only backend payment verification may set `Paid`; managers/admins can never manually mark `Paid`. Only one successful payment per booking (partial unique index on `payments.bookingId` where `status: 'Paid'`).
+6. Payment amount must come from DB `booking.totalAmount`, never the request body. `transactionId` is server-generated and unique per attempt.
 
-## Engineering rules
-- Auth (BetterAuth), JWT verification middleware, role middleware, and payment verification are implemented manually by the user. Do not implement their real logic: import from the agreed stub files and leave `// TODO(manual)` comments.
-- Server conventions: Express + TypeScript + MongoDB native driver + zod validation. Layout: `src/config`, `src/middlewares`, `src/modules/<name>/{routes,controller,service}`, `src/utils`. Existing scaffold also uses `<feature>.schema.ts` files and `branch.model.ts`/`branch.route.ts` (singular naming).
-- Every form must be validated on both client and server.
-- Client (separate Next.js app, not in this workspace): App Router + TypeScript + Tailwind + shadcn/ui; all API calls go through `src/lib/api.ts`; every data-fetching UI needs loading, empty, and error states; consistent design tokens, equal-height cards, shared button styles, responsive layout, no excessive gradients.
-- Keep changes small and focused; do not touch unrelated files; do not commit unless the prompt says to.
+## Manual stubs (do not implement real logic unless explicitly authorized)
+- `src/modules/payment/payment.service.ts` contains `// TODO(manual)` stubs: `assertPayable(booking)`, `verifyWithGateway(payload)`, `markBookingPaid(bookingId, paymentId)`. Routes, validation, ownership checks, DB writes, and listing are implemented around them.
+- `src/modules/booking/booking.state.ts` transition rules await the user's final review.
+- `verifyJWT`/`requireRole` in `src/middlewares/auth.ts` ARE implemented (authorized previously): Bearer token verified via remote JWKS `${AUTH_URL}/api/auth/jwks`, issuer/audience `AUTH_URL`, inactive account -> 403. Don't replace with stubs. BetterAuth lives in the client repo.
+
+## Conventions
+- Layout: `src/config`, `src/middlewares`, `src/modules/<name>/{routes,controller,service,<name>.schema}.ts`, `src/utils`. Register module routers in `src/routes/index.ts` (mounted under `/api`); app middleware in `src/app.ts`; `src/server.ts` connects DB, runs `ensurePackageIndexes()`, then listens.
+- Auth pattern: public routes first, then `verifyJWT` + `requireRole(...)`. Scope queries by `req.user.id` (`customerId`/`managerId`); check ownership before returning or mutating another user's records.
+- Responses: `{ success: true, data, ... }`; errors `{ success: false, message }` via `ApiError(statusCode, message)` thrown from services/controllers (Express 5 handles async rejections). Common codes: 400 validation/transition, 401 auth, 403 role/ownership, 404 missing, 409 conflict.
+- Validate every `req.body` with `validate(zodSchema)` and every `req.params` with `validateParams(schema)` from `src/middlewares/validate.ts`; schemas live in `<feature>.schema.ts`. Zod strips unknown keys by default — keep it that way so client-sent price/total/status fields are ignored.
+- Indexes: `ensurePackageIndexes()` runs at startup; booking and payment services lazily create their indexes via a cached promise.
+- `jose` is ESM-only under CommonJS: `auth.ts` uses dynamic `import('jose')` and a type-only import with `{ 'resolution-mode': 'import' }`. Keep that pattern.
+- Ignore empty `branch/*.model.ts`/`branch.route.ts` and other empty placeholders; real modules use `<feature>.routes.ts`. `src/routes/index.ts` still has temporary `/api/auth-test` and `/api/admin-test` routes marked `// TODO(remove)`.
 
 ## Commands
-- Dev with reload: `npm run dev` (nodemon runs `tsx src/server.ts`).
-- Type-check only: `npm run type-check` (`tsc --noEmit`).
-- Build + run: `npm run build` then `npm start` (`node dist/server.js`).
-- No test, lint, or formatter is configured; `npm test` is a placeholder that exits 1.
+- `npm run dev` — nodemon + tsx on `src/server.ts`.
+- `npm run type-check` — `tsc --noEmit`.
+- `npm run build` then `npm start` — compile `src` -> `dist` and run `node dist/server.js`.
+- `npm run seed` — `tsx scripts/seed.ts`; idempotent upserts of 5 categories, 2 managers (`managers._id` `demo-manager-1`/`demo-manager-2`), 12 packages with deterministic IDs. Needs reachable `MONGODB_URI`.
+- No test/lint/formatter configured (`npm test` exits 1). Verify with type-check + build; for live DB checks use temporary scripts and delete them before committing.
 
-## Toolchain notes
-- `src/app.ts` builds the Express app (CORS, JSON, urlencoded) and default-exports it; `src/server.ts` listens on hardcoded port `8000`. Register routes/middleware in `app.ts`, not `server.ts`; `src/routes/index.ts` is the intended route aggregator.
-- CommonJS (`"type": "commonjs"`), `module`/`moduleResolution: Node16`, `strict: true`, `rootDir: src` -> `outDir: dist`.
-- `dotenv` is installed but not yet loaded; add env loading in `src/config/env.ts`/startup. Secrets only in env vars; populate `.env.example` when adding required variables.
-- `scripts/seed.ts` is an empty placeholder and not referenced by `package.json`.
+## Environment / toolchain gotchas
+- `src/config/env.ts` loads `.env` from repo root via `path.resolve(__dirname, '../../.env')` so it works from any cwd in both `tsx` and compiled `dist` modes. Env vars: `NODE_ENV`, `PORT`, `CLIENT_URL` (CORS origin, credentials enabled), `AUTH_URL`, `MONGODB_URI`.
+- `.env` is gitignored; never print/commit secrets. Keep `.env.example` placeholders updated when adding required variables.
+- `scripts/seed.ts` is outside tsconfig `rootDir` (`src`) so `npm run build`/`type-check` do not cover it; run it via `tsx`.
+- `node_modules` is tracked in git from initial commits. Never stage node_modules; check status with `git status --short -- . ':!node_modules'` and `git add` explicit paths.
+- CommonJS project; TS uses `module`/`moduleResolution` Node16, `strict`, `rootDir: src` -> `outDir: dist`.
+- Keep changes small and focused; do not touch unrelated files; do not commit unless the prompt says to.
