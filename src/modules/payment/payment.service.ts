@@ -3,6 +3,7 @@ import { ObjectId, type Collection, type WithId } from 'mongodb';
 import { getDb } from '../../config/db';
 import { ApiError } from '../../utils/ApiError';
 import type { Booking, BookingWithId } from '../booking/booking.service';
+import { createNotification } from '../notification/notification.service';
 import type {
   InitiatePaymentInput,
   PaymentStatus,
@@ -204,6 +205,19 @@ export async function verifyPayment(
 
   if (result.status === 'Paid') {
     await markBookingPaid(payment.bookingId.toString(), payment._id.toString());
+
+    const booking = await bookings().findOne({ _id: payment.bookingId });
+    const packageName = booking?.packageSnapshot?.name?.trim();
+
+    if (payment.customerId) {
+      await createNotification({
+        userId: payment.customerId,
+        type: 'payment_succeeded',
+        message: packageName
+          ? `Your payment of BDT ${payment.amount} for ${packageName} was successful.`
+          : `Your payment of BDT ${payment.amount} was successful.`,
+      });
+    }
   }
 
   return updated;

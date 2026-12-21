@@ -5,11 +5,16 @@ import bookingRoutes, {
   managerBookingRoutes,
 } from '../modules/booking/booking.routes';
 import categoryRoutes from '../modules/category/category.routes';
+import notificationRoutes from '../modules/notification/notification.routes';
 import packageRoutes from '../modules/package/package.routes';
 import paymentRoutes, {
   adminPaymentRoutes,
   managerPaymentRoutes,
 } from '../modules/payment/payment.routes';
+import profileRoutes from '../modules/profile/profile.routes';
+import reviewRoutes, {
+  packageReviewRoutes,
+} from '../modules/review/review.routes';
 import {
   adminStatsRoutes,
   customerStatsRoutes,
@@ -27,7 +32,11 @@ router.use('/admin/transactions', adminPaymentRoutes);
 router.use('/admin/stats', adminStatsRoutes);
 router.use('/admin', adminRoutes);
 router.use('/customer/stats', customerStatsRoutes);
+router.use('/profile', profileRoutes);
+router.use('/reviews', reviewRoutes);
+router.use('/notifications', notificationRoutes);
 router.use('/categories', categoryRoutes);
+router.use('/packages', packageReviewRoutes);
 router.use('/packages', packageRoutes);
 
 router.get('/health', (_req: Request, res: Response) => {

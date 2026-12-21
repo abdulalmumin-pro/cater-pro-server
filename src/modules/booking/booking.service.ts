@@ -2,6 +2,7 @@ import { ObjectId, type Collection, type WithId } from 'mongodb';
 import { getDb } from '../../config/db';
 import type { AuthUser } from '../../types/express';
 import { ApiError } from '../../utils/ApiError';
+import { createNotification } from '../notification/notification.service';
 import type {
   MenuItem,
   Package,
@@ -244,6 +245,36 @@ export async function listManagerEvents(
     .toArray();
 }
 
+function buildTransitionNotification(
+  booking: BookingWithId,
+  to: BookingStatus,
+): { userId: string; type: string; message: string } | null {
+  const packageName = booking.packageSnapshot?.name?.trim() || 'your package';
+
+  switch (to) {
+    case 'Confirmed':
+      return {
+        userId: booking.customerId,
+        type: 'booking_accepted',
+        message: `Your booking for ${packageName} has been accepted.`,
+      };
+    case 'Rejected':
+      return {
+        userId: booking.customerId,
+        type: 'booking_rejected',
+        message: `Your booking for ${packageName} was rejected.`,
+      };
+    case 'Completed':
+      return {
+        userId: booking.customerId,
+        type: 'booking_completed',
+        message: `Your booking for ${packageName} has been completed.`,
+      };
+    default:
+      return null;
+  }
+}
+
 async function transitionOwnedBooking(
   managerId: string,
   bookingId: string,
@@ -270,6 +301,12 @@ async function transitionOwnedBooking(
 
   if (!updated) {
     throw new ApiError(409, 'Booking status changed, please retry');
+  }
+
+  const notification = buildTransitionNotification(updated, to);
+
+  if (notification && notification.userId) {
+    await createNotification(notification);
   }
 
   return updated;
