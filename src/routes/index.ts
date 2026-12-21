@@ -9,14 +9,22 @@ import paymentRoutes, {
   adminPaymentRoutes,
   managerPaymentRoutes,
 } from '../modules/payment/payment.routes';
+import {
+  adminStatsRoutes,
+  customerStatsRoutes,
+  managerStatsRoutes,
+} from '../modules/stats/stats.routes';
 
 const router = Router();
 
 router.use('/bookings', bookingRoutes);
 router.use('/payments', paymentRoutes);
 router.use('/manager/payments', managerPaymentRoutes);
+router.use('/manager/stats', managerStatsRoutes);
 router.use('/manager', managerBookingRoutes);
 router.use('/admin/transactions', adminPaymentRoutes);
+router.use('/admin/stats', adminStatsRoutes);
+router.use('/customer/stats', customerStatsRoutes);
 router.use('/categories', categoryRoutes);
 router.use('/packages', packageRoutes);
 

@@ -3,9 +3,9 @@
 ## Project
 CaterPro — catering service management platform (Bangladesh, currency BDT). Roles: `admin`, `manager` (catering manager), `customer`. Default signup role: `customer`.
 
-`cater-pro-server` is an Express 5 + TypeScript + MongoDB native driver + zod backend. Implemented modules: `category`, `package`, `booking`, `payment` (scaffold). Other `src/modules/*` files (admin, ai, notification, profile, review, stats, branch) are empty scaffold. The Next.js client is a separate sibling repo (`../cater-pro-client`).
+`cater-pro-server` is an Express 5 + TypeScript + MongoDB native driver + zod backend. Implemented modules: `category`, `package`, `booking`, `payment` (scaffold), `stats`. Other `src/modules/*` files (admin, ai, notification, profile, review, branch) are empty scaffold. The Next.js client is a separate sibling repo (`../cater-pro-client`).
 
-Mounted route groups: `/api/categories`, `/api/packages`, `/api/bookings`, `/api/payments`, `/api/manager/{bookings,events,payments}`, `/api/admin/transactions`.
+Mounted route groups: `/api/categories`, `/api/packages`, `/api/bookings`, `/api/payments`, `/api/manager/{bookings,events,payments,stats}`, `/api/admin/{transactions,stats}`, `/api/customer/stats`.
 
 ## Business rules (never violate)
 1. Packages have fixed `pricePerPerson` and `minGuests`; menu items are embedded in the package document (no separate menu collection).
@@ -26,6 +26,7 @@ Mounted route groups: `/api/categories`, `/api/packages`, `/api/bookings`, `/api
 - Responses: `{ success: true, data, ... }`; errors `{ success: false, message }` via `ApiError(statusCode, message)` thrown from services/controllers (Express 5 handles async rejections). Common codes: 400 validation/transition, 401 auth, 403 role/ownership, 404 missing, 409 conflict.
 - Validate every `req.body` with `validate(zodSchema)` and every `req.params` with `validateParams(schema)` from `src/middlewares/validate.ts`; schemas live in `<feature>.schema.ts`. Zod strips unknown keys by default — keep it that way so client-sent price/total/status fields are ignored.
 - Indexes: `ensurePackageIndexes()` runs at startup; booking and payment services lazily create their indexes via a cached promise.
+- Stats (`src/modules/stats`, `GET /api/{admin,manager,customer}/stats`) are read-only MongoDB aggregation pipelines, role-scoped by `req.user.id`: revenue = Paid `payments.amount` sums; monthly revenue = Paid payments grouped by `createdAt` (UTC, last 12 months); awaiting payment = `Completed` bookings with `paymentStatus` in `Unpaid/Pending/Failed`; top 5 packages use `packageSnapshot` (excluding `Rejected`/`Cancelled`). Admin counts customers as `user` docs with `role: 'customer'` or missing role, and managers as `managers` + `user` docs with `role: 'manager'` deduped by lowercased email. Mount stats routes before broader `/manager` and `/admin` routers.
 - `jose` is ESM-only under CommonJS: `auth.ts` uses dynamic `import('jose')` and a type-only import with `{ 'resolution-mode': 'import' }`. Keep that pattern.
 - Ignore empty `branch/*.model.ts`/`branch.route.ts` and other empty placeholders; real modules use `<feature>.routes.ts`. `src/routes/index.ts` still has temporary `/api/auth-test` and `/api/admin-test` routes marked `// TODO(remove)`.
 
