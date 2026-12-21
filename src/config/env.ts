@@ -9,4 +9,5 @@ export const env = {
   mongodbUri: process.env.MONGODB_URI ?? '',
   clientUrl: process.env.CLIENT_URL ?? 'http://localhost:3000',
   authUrl: process.env.AUTH_URL ?? '',
+  geminiApiKey: process.env.GEMINI_API_KEY ?? '',
 };
