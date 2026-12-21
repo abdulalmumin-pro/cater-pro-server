@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 import { requireRole, verifyJWT } from '../middlewares/auth';
+import adminRoutes from '../modules/admin/admin.routes';
 import bookingRoutes, {
   managerBookingRoutes,
 } from '../modules/booking/booking.routes';
@@ -24,6 +25,7 @@ router.use('/manager/stats', managerStatsRoutes);
 router.use('/manager', managerBookingRoutes);
 router.use('/admin/transactions', adminPaymentRoutes);
 router.use('/admin/stats', adminStatsRoutes);
+router.use('/admin', adminRoutes);
 router.use('/customer/stats', customerStatsRoutes);
 router.use('/categories', categoryRoutes);
 router.use('/packages', packageRoutes);
