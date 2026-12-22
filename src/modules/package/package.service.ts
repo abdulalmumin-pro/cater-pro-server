@@ -77,7 +77,10 @@ export async function ensurePackageIndexes(): Promise<string[]> {
     indexesPromise = Promise.all([
       packages().createIndex({ name: 1 }),
       packages().createIndex({ categoryId: 1 }),
-    ]);
+    ]).catch((error) => {
+      indexesPromise = null;
+      throw error;
+    });
   }
 
   return indexesPromise;
