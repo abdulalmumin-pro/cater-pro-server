@@ -3,6 +3,21 @@ import type { AuthUser } from '../../types/express';
 import { ApiError } from '../../utils/ApiError';
 import * as notificationService from './notification.service';
 
+export const markAllNotificationsRead = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  const modifiedCount = await notificationService.markAllNotificationsRead(
+    getUser(req).id,
+  );
+
+  res.status(200).json({
+    success: true,
+    message: 'All notifications marked as read.',
+    data: { modifiedCount },
+  });
+};
+
 function getUser(req: Request): AuthUser {
   if (!req.user) {
     throw new ApiError(401, 'Unauthorized');

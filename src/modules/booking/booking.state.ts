@@ -49,7 +49,6 @@ export function canTransition(
   to: BookingStatus,
   actorRole: Role,
 ): boolean {
-  // TODO(manual): review and finalize transition rules
   const allowedRoles = TRANSITION_RULES[from]?.[to];
 
   return allowedRoles ? allowedRoles.includes(actorRole) : false;

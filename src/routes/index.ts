@@ -1,5 +1,4 @@
 import { Router, type Request, type Response } from 'express';
-import { requireRole, verifyJWT } from '../middlewares/auth';
 import adminRoutes from '../modules/admin/admin.routes';
 import aiRoutes from '../modules/ai/ai.routes';
 import bookingRoutes, {
@@ -51,20 +50,5 @@ router.get('/health', (_req: Request, res: Response) => {
     },
   });
 });
-
-// TODO(remove): temporary test route.
-router.get('/auth-test', verifyJWT, (req: Request, res: Response) => {
-  res.status(200).json({ success: true, data: req.user });
-});
-
-// TODO(remove): temporary test route.
-router.get(
-  '/admin-test',
-  verifyJWT,
-  requireRole('admin'),
-  (req: Request, res: Response) => {
-    res.status(200).json({ success: true, data: req.user });
-  },
-);
 
 export default router;

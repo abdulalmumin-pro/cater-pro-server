@@ -7,7 +7,7 @@ import {
   type UpdateFilter,
   type WithId,
 } from 'mongodb';
-import { getDb } from '../../config/db';
+import { getAuthDb, getDb } from '../../config/db';
 import { ApiError } from '../../utils/ApiError';
 import {
   listPackagesQuerySchema,
@@ -64,7 +64,7 @@ export type PublicPackageDetail = PackageWithId & {
 const PACKAGES_COLLECTION = 'packages';
 const CATEGORIES_COLLECTION = 'categories';
 const BOOKINGS_COLLECTION = 'bookings';
-const MANAGER_COLLECTIONS = ['managers', 'users', 'user'];
+const MANAGER_APP_COLLECTIONS = ['managers', 'users'];
 
 function packages(): Collection<Package> {
   return getDb().collection<Package>(PACKAGES_COLLECTION);
@@ -202,7 +202,6 @@ async function resolveCategoryId(category: string): Promise<ObjectId | null> {
 async function findManagerInfo(
   managerId: string,
 ): Promise<Record<string, unknown> | null> {
-  const db = getDb();
   const conditions: Record<string, unknown>[] = [
     { _id: managerId },
     { id: managerId },
@@ -231,7 +230,8 @@ async function findManagerInfo(
     role: 1,
   };
 
-  for (const collectionName of MANAGER_COLLECTIONS) {
+  const db = getDb();
+  for (const collectionName of MANAGER_APP_COLLECTIONS) {
     const manager = await db
       .collection(collectionName)
       .findOne(query, { projection });
@@ -241,7 +241,22 @@ async function findManagerInfo(
     }
   }
 
-  return null;
+  const authUser = await getAuthDb()
+    .collection('user')
+    .findOne(
+      {
+        $or: [
+          { _id: managerId },
+          { id: managerId },
+          ...(ObjectId.isValid(managerId)
+            ? [{ _id: new ObjectId(managerId) }]
+            : []),
+        ],
+      },
+      { projection },
+    );
+
+  return (authUser as Record<string, unknown> | null) ?? null;
 }
 
 export async function listPublicPackages(
@@ -522,7 +537,13 @@ export async function deleteOwnedPackage(
   const hasBookings = await getDb()
     .collection(BOOKINGS_COLLECTION)
     .findOne(
-      { $or: [{ packageId: pkg._id }, { package: pkg._id }] },
+      {
+        $or: [
+          { packageId: pkg._id },
+          { package: pkg._id },
+          { 'packageSnapshot.packageId': pkg._id },
+        ],
+      },
       { projection: { _id: 1 } },
     );
 

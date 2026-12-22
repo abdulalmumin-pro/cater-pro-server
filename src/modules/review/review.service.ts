@@ -4,7 +4,7 @@ import {
   type Document,
   type WithId,
 } from 'mongodb';
-import { getDb } from '../../config/db';
+import { getAuthDb, getDb } from '../../config/db';
 import type { AuthUser } from '../../types/express';
 import { ApiError } from '../../utils/ApiError';
 import type { Booking, BookingWithId } from '../booking/booking.service';
@@ -45,7 +45,7 @@ function bookings(): Collection<Booking> {
 }
 
 function users(): Collection<Document> {
-  return getDb().collection<Document>(USERS_COLLECTION);
+  return getAuthDb().collection<Document>(USERS_COLLECTION);
 }
 
 let indexesPromise: Promise<string[]> | null = null;
@@ -56,7 +56,10 @@ function ensureReviewIndexes(): Promise<string[]> {
       reviews().createIndex({ bookingId: 1 }, { unique: true }),
       reviews().createIndex({ packageId: 1, createdAt: -1 }),
       reviews().createIndex({ createdAt: -1 }),
-    ]);
+    ]).catch((error) => {
+      indexesPromise = null;
+      throw error;
+    });
   }
 
   return indexesPromise;

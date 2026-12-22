@@ -28,6 +28,15 @@ export interface BookingPackageSnapshot {
   menuItems: MenuItem[];
 }
 
+export interface BookingPaymentHistoryEntry {
+  _id: ObjectId;
+  amount: number;
+  method: string;
+  status: PaymentStatus;
+  transactionId: string;
+  paidAt: Date;
+}
+
 export interface Booking {
   customerId: string;
   packageId: ObjectId;
@@ -41,6 +50,7 @@ export interface Booking {
   totalAmount: number;
   status: BookingStatus;
   paymentStatus: PaymentStatus;
+  paymentHistory?: BookingPaymentHistoryEntry[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -73,7 +83,10 @@ function ensureBookingIndexes(): Promise<string[]> {
       bookings().createIndex({ customerId: 1, createdAt: -1 }),
       bookings().createIndex({ managerId: 1, createdAt: -1 }),
       bookings().createIndex({ managerId: 1, eventDate: 1 }),
-    ]);
+    ]).catch((error) => {
+      indexesPromise = null;
+      throw error;
+    });
   }
 
   return indexesPromise;
@@ -223,6 +236,13 @@ export async function cancelBooking(
     throw new ApiError(409, 'Booking status changed, please retry');
   }
 
+  const packageName = updated.packageSnapshot?.name?.trim() || 'your package';
+  await createNotification({
+    userId: updated.managerId,
+    type: 'booking_cancelled',
+    message: `The customer cancelled the booking for ${packageName}.`,
+  }).catch(() => undefined);
+
   return updated;
 }
 
@@ -264,11 +284,23 @@ function buildTransitionNotification(
         type: 'booking_rejected',
         message: `Your booking for ${packageName} was rejected.`,
       };
+    case 'Preparation':
+      return {
+        userId: booking.customerId,
+        type: 'booking_preparation',
+        message: `Your caterer has started preparing for ${packageName}.`,
+      };
+    case 'In Progress':
+      return {
+        userId: booking.customerId,
+        type: 'booking_in_progress',
+        message: `Your event for ${packageName} is now in progress.`,
+      };
     case 'Completed':
       return {
         userId: booking.customerId,
         type: 'booking_completed',
-        message: `Your booking for ${packageName} has been completed.`,
+        message: `Your booking for ${packageName} has been completed. You can now pay the full amount.`,
       };
     default:
       return null;

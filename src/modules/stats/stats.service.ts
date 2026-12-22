@@ -3,7 +3,7 @@ import {
   type Document,
   type Filter,
 } from 'mongodb';
-import { getDb } from '../../config/db';
+import { getAuthDb, getDb } from '../../config/db';
 import type { Booking } from '../booking/booking.service';
 import {
   BOOKING_STATUSES,
@@ -341,7 +341,7 @@ async function aggregatePayments(
 }
 
 async function countCustomers(): Promise<number> {
-  const [result] = await getDb()
+  const [result] = await getAuthDb()
     .collection(USERS_COLLECTION)
     .aggregate<{ total: number }>([
       { $match: { $or: [{ role: 'customer' }, { role: null }] } },
@@ -353,39 +353,41 @@ async function countCustomers(): Promise<number> {
 }
 
 async function countManagers(): Promise<number> {
-  const [result] = await getDb()
-    .collection(MANAGERS_COLLECTION)
-    .aggregate<{ total: number }>([
-      {
-        $project: {
-          _id: 0,
-          key: {
-            $toLower: { $ifNull: ['$email', { $toString: '$_id' }] },
-          },
-        },
+  // Auth users live in the BetterAuth database while manager profiles live in
+  // the application database, so aggregate both and dedupe by email/id.
+  const keyProjection = {
+    $project: {
+      _id: 0,
+      key: {
+        $toLower: { $ifNull: ['$email', { $toString: '$_id' }] },
       },
-      {
-        $unionWith: {
-          coll: USERS_COLLECTION,
-          pipeline: [
-            { $match: { role: 'manager' } },
-            {
-              $project: {
-                _id: 0,
-                key: {
-                  $toLower: { $ifNull: ['$email', { $toString: '$_id' }] },
-                },
-              },
-            },
-          ],
-        },
-      },
-      { $group: { _id: '$key' } },
-      { $count: 'total' },
-    ])
-    .toArray();
+    },
+  };
 
-  return result?.total ?? 0;
+  const [profileRows, authRows] = await Promise.all([
+    getDb()
+      .collection(MANAGERS_COLLECTION)
+      .aggregate<{ key: string }>([keyProjection, { $group: { _id: '$key' } }])
+      .toArray(),
+    getAuthDb()
+      .collection(USERS_COLLECTION)
+      .aggregate<{ key: string }>([
+        { $match: { role: 'manager' } },
+        keyProjection,
+        { $group: { _id: '$key' } },
+      ])
+      .toArray(),
+  ]);
+
+  const keys = new Set<string>();
+  for (const row of profileRows) {
+    if (row.key) keys.add(row.key);
+  }
+  for (const row of authRows) {
+    if (row.key) keys.add(row.key);
+  }
+
+  return keys.size;
 }
 
 async function countPackages(filter: Filter<Package>): Promise<number> {

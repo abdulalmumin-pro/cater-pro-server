@@ -9,7 +9,7 @@ const chatMessageSchema = z.object({
     .max(4000, 'Message content must be at most 4000 characters'),
 });
 
-export const chatRequestSchema = z.object({
+const messagesPayloadSchema = z.object({
   messages: z
     .array(chatMessageSchema)
     .min(1, 'At least one message is required')
@@ -19,6 +19,26 @@ export const chatRequestSchema = z.object({
       { message: 'At least one user message is required' },
     ),
 });
+
+// Accept both the canonical `{ messages: [...] }` payload and the legacy
+// `{ message, history }` shape so older clients keep working.
+export const chatRequestSchema = z.preprocess((value) => {
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const record = value as Record<string, unknown>;
+    if (
+      !Array.isArray(record.messages) &&
+      typeof record.message === 'string' &&
+      record.message.trim()
+    ) {
+      const history = Array.isArray(record.history) ? record.history : [];
+      return {
+        messages: [...history, { role: 'user', content: record.message }],
+      };
+    }
+  }
+
+  return value;
+}, messagesPayloadSchema);
 
 export type ChatMessage = z.infer<typeof chatMessageSchema>;
 export type ChatRequestInput = z.infer<typeof chatRequestSchema>;

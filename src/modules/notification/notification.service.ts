@@ -31,7 +31,10 @@ function ensureNotificationIndexes(): Promise<string[]> {
     indexesPromise = Promise.all([
       notifications().createIndex({ userId: 1, createdAt: -1 }),
       notifications().createIndex({ userId: 1, read: 1 }),
-    ]);
+    ]).catch((error) => {
+      indexesPromise = null;
+      throw error;
+    });
   }
 
   return indexesPromise;
@@ -83,6 +86,19 @@ export async function listNotifications(
     .find({ userId })
     .sort({ createdAt: -1 })
     .toArray();
+}
+
+export async function markAllNotificationsRead(
+  userId: string,
+): Promise<number> {
+  await ensureNotificationIndexes();
+
+  const result = await notifications().updateMany(
+    { userId, read: false },
+    { $set: { read: true } },
+  );
+
+  return result.modifiedCount;
 }
 
 export async function markNotificationRead(

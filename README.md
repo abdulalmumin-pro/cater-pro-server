@@ -43,6 +43,9 @@ The API starts at `http://localhost:8000` by default. Check `GET /api/health`.
 | `CLIENT_URL` | Yes | Exact frontend origin allowed by CORS, e.g. `https://cater-pro-client.vercel.app`. Do not include a path. |
 | `AUTH_URL` | Yes | Base URL of the BetterAuth client app. JWKS is loaded from `${AUTH_URL}/api/auth/jwks` and used as token issuer/audience. |
 | `GEMINI_API_KEY` | For AI chat | Server-side Gemini API key. Never exposed to the client. |
+| `SSLCOMMERZ_STORE_ID` | For payments | SSLCommerz store id used to create and validate payment sessions. |
+| `SSLCOMMERZ_STORE_PASSWORD` | For payments | SSLCommerz store password used for server-side validation. |
+| `SSLCOMMERZ_SANDBOX` | Recommended | `true`/`false` (default `true`). Set to `false` for live SSLCommerz payments. |
 
 `.env` is gitignored. Keep `.env.example` updated with placeholders only.
 
@@ -145,7 +148,7 @@ Errors use `{ "success": false, "message": "..." }`. Protected routes require `A
 | GET | `/api/manager/payments` | Manager | List payments for the manager's bookings |
 | GET | `/api/admin/transactions` | Admin | List all payment transactions |
 
-> Payment gateway verification helpers are intentionally manual stubs in `src/modules/payment/payment.service.ts`.
+Payments are initiated with SSLCommerz (`initiatePayment` creates a gateway session and returns its `gatewayUrl`). `verifyPayment` validates the transaction server-side through the SSLCommerz validation API (`val_id`) or transaction search API (`tran_id`), checks transaction id/amount/currency, and only then marks the payment and booking `Paid`. A booking must be `Completed` with no existing successful payment; duplicate paid payments are blocked by a unique index. If gateway credentials are missing the API returns `503`.
 
 ### Profile
 
@@ -166,6 +169,7 @@ Errors use `{ "success": false, "message": "..." }`. Protected routes require `A
 | Method | Endpoint | Access | Description |
 | --- | --- | --- | --- |
 | GET | `/api/notifications` | Authenticated | List the current user's notifications |
+| PATCH | `/api/notifications/read-all` | Authenticated | Mark all of the current user's notifications as read |
 | PATCH | `/api/notifications/:id/read` | Authenticated | Mark an owned notification as read |
 
 ### AI Assistant
@@ -215,4 +219,4 @@ List endpoints support `page` and `limit` (default `1` / `10`, max `100`) and re
 - Package price and minimum guests are fixed on the package; menu items live inside the package document.
 - Booking totals are always `package.pricePerPerson × guestCount`, using the database price, with a `packageSnapshot` saved at booking time.
 - Full payment is allowed only after a booking is `Completed`; only backend payment verification may mark a payment `Paid`.
-- Booking notifications are created on accept, reject, complete, and successful payment.
+- Booking notifications are created on accept, reject, cancel, preparation, in-progress, completion, and successful payment.

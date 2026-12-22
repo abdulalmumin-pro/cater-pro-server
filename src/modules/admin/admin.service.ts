@@ -4,7 +4,7 @@ import {
   type Filter,
   type Sort,
 } from 'mongodb';
-import { getDb } from '../../config/db';
+import { getAuthDb, getDb } from '../../config/db';
 import { ApiError } from '../../utils/ApiError';
 import type { PackageWithId } from '../package/package.service';
 import type { UpdatePackageInput } from '../package/package.schema';
@@ -130,7 +130,7 @@ function db() {
 }
 
 function users() {
-  return db().collection<Document>(USERS_COLLECTION);
+  return getAuthDb().collection<Document>(USERS_COLLECTION);
 }
 
 function managers() {

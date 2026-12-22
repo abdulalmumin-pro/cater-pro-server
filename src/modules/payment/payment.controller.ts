@@ -20,7 +20,7 @@ export const initiatePayment = async (
   res: Response,
 ): Promise<void> => {
   const payment = await paymentService.initiatePayment(
-    getUser(req).id,
+    getUser(req),
     req.body as InitiatePaymentInput,
   );
 

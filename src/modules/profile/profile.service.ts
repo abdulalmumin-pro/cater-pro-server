@@ -1,5 +1,5 @@
 import { ObjectId, type Collection, type Document } from 'mongodb';
-import { getDb } from '../../config/db';
+import { getAuthDb, getDb } from '../../config/db';
 import type { AuthUser, Role } from '../../types/express';
 import { ApiError } from '../../utils/ApiError';
 import type { UpdateProfileInput } from './profile.schema';
@@ -21,7 +21,7 @@ export interface Profile {
 }
 
 function users(): Collection<Document> {
-  return getDb().collection<Document>(USERS_COLLECTION);
+  return getAuthDb().collection<Document>(USERS_COLLECTION);
 }
 
 function managers(): Collection<Document> {
