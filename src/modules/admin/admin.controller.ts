@@ -66,6 +66,7 @@ export const authorizeManager = async (
   res: Response,
 ): Promise<void> => {
   const result = await adminService.authorizeManager(
+    getAdminId(req),
     req.body as AuthorizeManagerInput,
   );
   res.status(result.created ? 201 : 200).json({

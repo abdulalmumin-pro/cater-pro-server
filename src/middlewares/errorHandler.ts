@@ -15,11 +15,13 @@ export const errorHandler = (
 
   const statusCode = err instanceof ApiError ? err.statusCode : 500;
   const message =
-    statusCode >= 500 && env.nodeEnv === 'production'
-      ? 'Internal server error'
-      : err instanceof Error
-        ? err.message
-        : 'Internal server error';
+    err instanceof ApiError
+      ? err.message
+      : statusCode >= 500 && env.nodeEnv === 'production'
+        ? 'Internal server error'
+        : err instanceof Error
+          ? err.message
+          : 'Internal server error';
 
   res.status(statusCode).json({
     success: false,

@@ -11,9 +11,11 @@ import type { ChatRequestInput } from './ai.schema';
 
 const PACKAGES_COLLECTION = 'packages';
 const CATEGORIES_COLLECTION = 'categories';
-const GEMINI_MODEL = 'gemini-2.5-flash';
-const GEMINI_API_URL = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
 const GEMINI_TIMEOUT_MS = 20_000;
+
+function geminiApiUrl(): string {
+  return `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(env.geminiModel)}:generateContent`;
+}
 
 export interface PackageCatalogEntry {
   name: string;
@@ -143,7 +145,7 @@ export async function chat(input: ChatRequestInput): Promise<string> {
   let response: Response;
 
   try {
-    response = await fetch(GEMINI_API_URL, {
+    response = await fetch(geminiApiUrl(), {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -171,6 +173,9 @@ export async function chat(input: ChatRequestInput): Promise<string> {
   }
 
   if (!response.ok) {
+    console.error(
+      `Gemini request failed with status ${response.status} for model ${env.geminiModel}`,
+    );
     throw new ApiError(
       502,
       'The CaterPro assistant could not answer right now. Please try again later.',

@@ -24,7 +24,12 @@ let slugIndexPromise: Promise<string> | null = null;
 
 function ensureSlugIndex(): Promise<string> {
   if (!slugIndexPromise) {
-    slugIndexPromise = categories().createIndex({ slug: 1 }, { unique: true });
+    slugIndexPromise = categories()
+      .createIndex({ slug: 1 }, { unique: true })
+      .catch((error: unknown) => {
+        slugIndexPromise = null;
+        throw error;
+      });
   }
 
   return slugIndexPromise;

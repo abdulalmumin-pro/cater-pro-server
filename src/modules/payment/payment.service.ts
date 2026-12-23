@@ -43,6 +43,8 @@ const PAYMENTS_COLLECTION = 'payments';
 const BOOKINGS_COLLECTION = 'bookings';
 const GATEWAY_TIMEOUT_MS = 20_000;
 const PAID_BOOKING_STATUSES: PaymentStatus[] = ['Paid'];
+const PAYMENT_LIST_LIMIT = 200;
+const ADMIN_TRANSACTION_LIMIT = 1000;
 
 function payments(): Collection<Payment> {
   return getDb().collection<Payment>(PAYMENTS_COLLECTION);
@@ -217,6 +219,13 @@ async function fetchGatewayJson(
 }
 
 export async function assertPayable(booking: BookingWithId): Promise<void> {
+  if (!Number.isFinite(booking.totalAmount) || booking.totalAmount <= 0) {
+    throw new ApiError(
+      409,
+      'This booking has an invalid total amount and cannot be paid online.',
+    );
+  }
+
   if (booking.status !== 'Completed') {
     throw new ApiError(
       400,
@@ -332,6 +341,13 @@ export async function verifyWithGateway(
 
   const response = await fetchGatewayJson(url, { method: 'GET' });
 
+  if (!response.ok) {
+    throw new ApiError(
+      502,
+      'The payment gateway could not validate this transaction right now. Please try again.',
+    );
+  }
+
   if (!response.payload) {
     throw new ApiError(
       502,
@@ -361,7 +377,7 @@ export async function verifyWithGateway(
     return { status: 'Pending', gatewayResponse };
   }
 
-  if (gatewayTranId && gatewayTranId !== payment.transactionId) {
+  if (!gatewayTranId || gatewayTranId !== payment.transactionId) {
     return {
       status: 'Failed',
       gatewayResponse: {
@@ -388,7 +404,7 @@ export async function verifyWithGateway(
   }
 
   const gatewayCurrency = pickString(record, ['currency'])?.toUpperCase();
-  if (gatewayCurrency && gatewayCurrency !== 'BDT') {
+  if (!gatewayCurrency || gatewayCurrency !== 'BDT') {
     return {
       status: 'Failed',
       gatewayResponse: {
@@ -396,13 +412,6 @@ export async function verifyWithGateway(
         verificationError: 'Currency mismatch',
       },
     };
-  }
-
-  if (!response.ok) {
-    throw new ApiError(
-      502,
-      'The payment gateway could not validate this transaction right now. Please try again.',
-    );
   }
 
   return { status: 'Paid', gatewayResponse };
@@ -474,6 +483,7 @@ export async function markBookingPaid(
 export async function initiatePayment(
   customer: AuthUser,
   input: InitiatePaymentInput,
+  callbackBaseUrl?: string,
 ): Promise<PaymentWithId> {
   await ensurePaymentIndexes();
 
@@ -492,113 +502,248 @@ export async function initiatePayment(
 
   const config = getSslcommerzConfig();
   const baseUrl = gatewayBaseUrl(config);
-  const now = new Date();
-  const packageName = booking.packageSnapshot?.name?.trim() || 'CaterPro package';
-  const packageId = booking._id.toString();
+  const callbackBase = (callbackBaseUrl || env.serverUrl).replace(/\/+$/, '');
 
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    const transactionId = generateTransactionId();
-    const callbackParams = `?transactionId=${encodeURIComponent(transactionId)}`;
-    const successUrl = `${env.clientUrl}/payment/success${callbackParams}`;
-    const failUrl = `${env.clientUrl}/payment/fail${callbackParams}`;
-    const cancelUrl = `${env.clientUrl}/payment/cancel${callbackParams}`;
-
-    const sessionBody = new URLSearchParams({
-      store_id: config.storeId,
-      store_passwd: config.storePassword,
-      total_amount: booking.totalAmount.toFixed(2),
-      currency: 'BDT',
-      tran_id: transactionId,
-      success_url: successUrl,
-      fail_url: failUrl,
-      cancel_url: cancelUrl,
-      cus_name: customer.email ? customer.email.split('@')[0] : 'CaterPro Customer',
-      cus_email: customer.email || `${customer.id}@customer.caterpro.local`,
-      cus_phone: '01700000000',
-      cus_add1: (booking.location || 'Dhaka').slice(0, 80),
-      cus_city: 'Dhaka',
-      cus_country: 'Bangladesh',
-      shipping_method: 'NO',
-      product_name: packageName.slice(0, 100),
-      product_category: 'Catering',
-      product_profile: 'general',
-      value_a: packageId,
-      value_b: customer.id,
-    });
-
-    const sessionResponse = await fetchGatewayJson(
-      `${baseUrl}/gwprocess/v4/api.php`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        body: sessionBody.toString(),
-      },
+  if (!callbackBase) {
+    throw new ApiError(
+      503,
+      'Online payment callbacks are not configured yet. Add SERVER_URL to the server environment.',
     );
-
-    const gatewayUrl =
-      pickString(sessionResponse.payload, ['GatewayPageURL', 'gatewayUrl']) ?? '';
-    const sessionStatus =
-      pickString(sessionResponse.payload, ['status'])?.toUpperCase() ?? '';
-
-    if (!sessionResponse.ok || sessionStatus !== 'SUCCESS' || !gatewayUrl) {
-      const reason =
-        pickString(sessionResponse.payload, ['failedreason', 'error']) ||
-        'The payment gateway rejected the session request.';
-      throw new ApiError(502, `Could not start the payment: ${reason}`);
-    }
-
-    const payment: Payment = {
-      bookingId: booking._id,
-      customerId: booking.customerId,
-      managerId: booking.managerId,
-      amount: booking.totalAmount,
-      method: input.method,
-      transactionId,
-      status: 'Pending',
-      gatewayUrl,
-      gatewayResponse: {
-        status: 'SUCCESS',
-        sessionkey: pickString(sessionResponse.payload, ['sessionkey']),
-        GatewayPageURL: gatewayUrl,
-      },
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    try {
-      const { insertedId } = await payments().insertOne(payment);
-
-      await payments().updateMany(
-        {
-          bookingId: booking._id,
-          status: 'Pending',
-          _id: { $ne: insertedId },
-        },
-        {
-          $set: {
-            status: 'Failed',
-            updatedAt: now,
-            gatewayResponse: { status: 'SUPERSEDED' },
-          },
-        },
-      );
-
-      await bookings().updateOne(
-        { _id: booking._id, status: 'Completed', paymentStatus: { $ne: 'Paid' } },
-        { $set: { paymentStatus: 'Pending', updatedAt: now } },
-      );
-
-      return { ...payment, _id: insertedId };
-    } catch (error) {
-      if (!isDuplicateKeyError(error)) {
-        throw error;
-      }
-    }
   }
 
-  throw new ApiError(500, 'Could not generate a unique transaction id');
+  const lockNow = new Date();
+  const lockUntil = new Date(lockNow.getTime() + 30_000);
+  const lockedBooking = await bookings().findOneAndUpdate(
+    {
+      _id: booking._id,
+      status: 'Completed',
+      paymentStatus: { $ne: 'Paid' },
+      $or: [
+        { paymentLockUntil: { $exists: false } },
+        { paymentLockUntil: { $lt: lockNow } },
+      ],
+    },
+    { $set: { paymentLockUntil: lockUntil } },
+    { returnDocument: 'after' },
+  );
+
+  if (!lockedBooking) {
+    const latest = await bookings().findOne({ _id: booking._id });
+    if (!latest) {
+      throw new ApiError(404, 'Booking not found');
+    }
+    if (latest.customerId !== customer.id) {
+      throw new ApiError(403, 'You do not have access to this booking');
+    }
+    await assertPayable(latest);
+    throw new ApiError(
+      409,
+      'Another payment attempt is already being started for this booking. Please try again in a moment.',
+    );
+  }
+
+  try {
+    const now = new Date();
+    const packageName = booking.packageSnapshot?.name?.trim() || 'CaterPro package';
+    const bookingIdValue = booking._id.toString();
+    const successUrl = `${callbackBase}/api/payments/callback/success`;
+    const failUrl = `${callbackBase}/api/payments/callback/fail`;
+    const cancelUrl = `${callbackBase}/api/payments/callback/cancel`;
+    const ipnUrl = `${callbackBase}/api/payments/callback/ipn`;
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const transactionId = generateTransactionId();
+
+      const sessionBody = new URLSearchParams({
+        store_id: config.storeId,
+        store_passwd: config.storePassword,
+        total_amount: booking.totalAmount.toFixed(2),
+        currency: 'BDT',
+        tran_id: transactionId,
+        success_url: successUrl,
+        fail_url: failUrl,
+        cancel_url: cancelUrl,
+        ipn_url: ipnUrl,
+        cus_name: customer.email ? customer.email.split('@')[0] : 'CaterPro Customer',
+        cus_email: customer.email || `${customer.id}@customer.caterpro.local`,
+        cus_phone: '01700000000',
+        cus_add1: (booking.location || 'Dhaka').slice(0, 80),
+        cus_city: 'Dhaka',
+        cus_country: 'Bangladesh',
+        shipping_method: 'NO',
+        product_name: packageName.slice(0, 100),
+        product_category: 'Catering',
+        product_profile: 'general',
+        value_a: bookingIdValue,
+        value_b: customer.id,
+      });
+
+      const sessionResponse = await fetchGatewayJson(
+        `${baseUrl}/gwprocess/v4/api.php`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          body: sessionBody.toString(),
+        },
+      );
+
+      const gatewayUrl =
+        pickString(sessionResponse.payload, ['GatewayPageURL', 'gatewayUrl']) ?? '';
+      const sessionStatus =
+        pickString(sessionResponse.payload, ['status'])?.toUpperCase() ?? '';
+
+      if (!sessionResponse.ok || sessionStatus !== 'SUCCESS' || !gatewayUrl) {
+        const reason =
+          pickString(sessionResponse.payload, ['failedreason', 'error']) ||
+          'The payment gateway rejected the session request.';
+        throw new ApiError(502, `Could not start the payment: ${reason}`);
+      }
+
+      const payment: Payment = {
+        bookingId: booking._id,
+        customerId: booking.customerId,
+        managerId: booking.managerId,
+        amount: booking.totalAmount,
+        method: input.method,
+        transactionId,
+        status: 'Pending',
+        gatewayUrl,
+        gatewayResponse: {
+          status: 'SUCCESS',
+          sessionkey: pickString(sessionResponse.payload, ['sessionkey']),
+          GatewayPageURL: gatewayUrl,
+        },
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      try {
+        const { insertedId } = await payments().insertOne(payment);
+
+        await payments().updateMany(
+          {
+            bookingId: booking._id,
+            status: 'Pending',
+            _id: { $ne: insertedId },
+          },
+          {
+            $set: {
+              status: 'Failed',
+              updatedAt: now,
+              gatewayResponse: { status: 'SUPERSEDED' },
+            },
+          },
+        );
+
+        await bookings().updateOne(
+          { _id: booking._id, status: 'Completed', paymentStatus: { $ne: 'Paid' } },
+          { $set: { paymentStatus: 'Pending', updatedAt: now } },
+        );
+
+        return { ...payment, _id: insertedId };
+      } catch (error) {
+        if (!isDuplicateKeyError(error)) {
+          throw error;
+        }
+      }
+    }
+
+    throw new ApiError(500, 'Could not generate a unique transaction id');
+  } finally {
+    await bookings()
+      .updateOne({ _id: booking._id }, { $unset: { paymentLockUntil: '' } })
+      .catch(() => undefined);
+  }
+}
+
+async function verifyPendingPayment(
+  payment: PaymentWithId,
+  payload: VerifyPaymentInput,
+): Promise<PaymentWithId> {
+  if (payment.status !== 'Pending') {
+    return payment;
+  }
+
+  const result = await verifyWithGateway(payment, payload);
+  const now = new Date();
+
+  let updated: PaymentWithId | null;
+
+  try {
+    updated = await payments().findOneAndUpdate(
+      { _id: payment._id, status: 'Pending' },
+      {
+        $set: {
+          status: result.status,
+          gatewayResponse: result.gatewayResponse,
+          updatedAt: now,
+        },
+      },
+      { returnDocument: 'after' },
+    );
+  } catch (error) {
+    if (isDuplicateKeyError(error)) {
+      throw new ApiError(409, 'Booking already has a successful payment');
+    }
+
+    throw error;
+  }
+
+  if (!updated) {
+    const latest = await payments().findOne({ _id: payment._id });
+    if (!latest) {
+      throw new ApiError(404, 'Payment not found');
+    }
+    return latest;
+  }
+
+  if (result.status === 'Paid') {
+    try {
+      await markBookingPaid(payment.bookingId.toString(), payment._id.toString());
+    } catch (error) {
+      await payments()
+        .updateOne(
+          { _id: payment._id, status: 'Paid' },
+          { $set: { status: 'Pending', updatedAt: new Date() } },
+        )
+        .catch(() => undefined);
+      throw error;
+    }
+
+    try {
+      const booking = await bookings().findOne({ _id: payment.bookingId });
+      const packageName = booking?.packageSnapshot?.name?.trim();
+
+      if (payment.customerId) {
+        await createNotification({
+          userId: payment.customerId,
+          type: 'payment_succeeded',
+          message: packageName
+            ? `Your payment of BDT ${payment.amount} for ${packageName} was successful.`
+            : `Your payment of BDT ${payment.amount} was successful.`,
+        });
+      }
+    } catch (error) {
+      // Payment and booking are already committed as Paid. Do not fail the
+      // verification response because a notification insert failed.
+      console.error('Failed to create payment success notification:', error);
+    }
+  } else if (result.status === 'Failed') {
+    await bookings()
+      .updateOne(
+        {
+          _id: payment.bookingId,
+          status: 'Completed',
+          paymentStatus: { $ne: 'Paid' },
+        },
+        { $set: { paymentStatus: 'Failed', updatedAt: now } },
+      )
+      .catch(() => undefined);
+  }
+
+  return updated;
 }
 
 export async function verifyPayment(
@@ -619,78 +764,22 @@ export async function verifyPayment(
     throw new ApiError(403, 'You do not have access to this payment');
   }
 
-  if (payment.status !== 'Pending') {
-    return payment;
+  return verifyPendingPayment(payment, payload);
+}
+
+export async function verifyPaymentByTransactionId(
+  transactionId: string,
+  payload: VerifyPaymentInput,
+): Promise<PaymentWithId> {
+  await ensurePaymentIndexes();
+
+  const payment = await payments().findOne({ transactionId });
+
+  if (!payment) {
+    throw new ApiError(404, 'Payment not found');
   }
 
-  const result = await verifyWithGateway(payment, payload);
-  const now = new Date();
-
-  let updated: PaymentWithId | null;
-
-  try {
-    updated = await payments().findOneAndUpdate(
-      { _id: payment._id, status: payment.status },
-      {
-        $set: {
-          status: result.status,
-          gatewayResponse: result.gatewayResponse,
-          updatedAt: now,
-        },
-      },
-      { returnDocument: 'after' },
-    );
-  } catch (error) {
-    if (isDuplicateKeyError(error)) {
-      throw new ApiError(409, 'Booking already has a successful payment');
-    }
-
-    throw error;
-  }
-
-  if (!updated) {
-    throw new ApiError(409, 'Payment status changed, please retry');
-  }
-
-  if (result.status === 'Paid') {
-    try {
-      await markBookingPaid(payment.bookingId.toString(), payment._id.toString());
-    } catch (error) {
-      await payments()
-        .updateOne(
-          { _id: payment._id, status: 'Paid' },
-          { $set: { status: 'Pending', updatedAt: new Date() } },
-        )
-        .catch(() => undefined);
-      throw error;
-    }
-
-    const booking = await bookings().findOne({ _id: payment.bookingId });
-    const packageName = booking?.packageSnapshot?.name?.trim();
-
-    if (payment.customerId) {
-      await createNotification({
-        userId: payment.customerId,
-        type: 'payment_succeeded',
-        message: packageName
-          ? `Your payment of BDT ${payment.amount} for ${packageName} was successful.`
-          : `Your payment of BDT ${payment.amount} was successful.`,
-      });
-    }
-  } else if (result.status === 'Failed') {
-    await bookings()
-      .updateOne(
-        {
-          _id: payment.bookingId,
-          status: 'Completed',
-          paymentStatus: { $ne: 'Paid' },
-        },
-        { $set: { paymentStatus: 'Failed', updatedAt: now } },
-      )
-      .catch(() => undefined);
-  }
-
-  return updated;
+  return verifyPendingPayment(payment, payload);
 }
 
 export async function listCustomerPayments(
@@ -698,7 +787,11 @@ export async function listCustomerPayments(
 ): Promise<PaymentWithId[]> {
   await ensurePaymentIndexes();
 
-  return payments().find({ customerId }).sort({ createdAt: -1 }).toArray();
+  return payments()
+    .find({ customerId })
+    .sort({ createdAt: -1 })
+    .limit(PAYMENT_LIST_LIMIT)
+    .toArray();
 }
 
 export async function listManagerPayments(
@@ -706,11 +799,19 @@ export async function listManagerPayments(
 ): Promise<PaymentWithId[]> {
   await ensurePaymentIndexes();
 
-  return payments().find({ managerId }).sort({ createdAt: -1 }).toArray();
+  return payments()
+    .find({ managerId })
+    .sort({ createdAt: -1 })
+    .limit(PAYMENT_LIST_LIMIT)
+    .toArray();
 }
 
 export async function listAllTransactions(): Promise<PaymentWithId[]> {
   await ensurePaymentIndexes();
 
-  return payments().find().sort({ createdAt: -1 }).toArray();
+  return payments()
+    .find()
+    .sort({ createdAt: -1 })
+    .limit(ADMIN_TRANSACTION_LIMIT)
+    .toArray();
 }

@@ -367,11 +367,11 @@ async function countManagers(): Promise<number> {
   const [profileRows, authRows] = await Promise.all([
     getDb()
       .collection(MANAGERS_COLLECTION)
-      .aggregate<{ key: string }>([keyProjection, { $group: { _id: '$key' } }])
+      .aggregate<{ _id: string }>([keyProjection, { $group: { _id: '$key' } }])
       .toArray(),
     getAuthDb()
       .collection(USERS_COLLECTION)
-      .aggregate<{ key: string }>([
+      .aggregate<{ _id: string }>([
         { $match: { role: 'manager' } },
         keyProjection,
         { $group: { _id: '$key' } },
@@ -381,10 +381,10 @@ async function countManagers(): Promise<number> {
 
   const keys = new Set<string>();
   for (const row of profileRows) {
-    if (row.key) keys.add(row.key);
+    if (typeof row._id === 'string' && row._id) keys.add(row._id);
   }
   for (const row of authRows) {
-    if (row.key) keys.add(row.key);
+    if (typeof row._id === 'string' && row._id) keys.add(row._id);
   }
 
   return keys.size;

@@ -1,5 +1,11 @@
-import { ObjectId, type Collection, type WithId } from 'mongodb';
-import { getDb } from '../../config/db';
+import {
+  ObjectId,
+  type Collection,
+  type Document,
+  type Filter,
+  type WithId,
+} from 'mongodb';
+import { getAuthDb, getDb } from '../../config/db';
 import type { AuthUser } from '../../types/express';
 import { ApiError } from '../../utils/ApiError';
 import { createNotification } from '../notification/notification.service';
@@ -51,6 +57,9 @@ export interface Booking {
   status: BookingStatus;
   paymentStatus: PaymentStatus;
   paymentHistory?: BookingPaymentHistoryEntry[];
+  paymentLockUntil?: Date;
+  customerName?: string;
+  customerEmail?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -59,6 +68,7 @@ export type BookingWithId = WithId<Booking>;
 
 const BOOKINGS_COLLECTION = 'bookings';
 const PACKAGES_COLLECTION = 'packages';
+const LIST_LIMIT = 200;
 
 const EVENT_STATUSES: BookingStatus[] = [
   'Confirmed',
@@ -132,6 +142,85 @@ async function findBookingOrThrow(bookingId: string): Promise<BookingWithId> {
   return booking;
 }
 
+interface CustomerContact {
+  name?: string;
+  email?: string;
+}
+
+async function lookupCustomerContacts(
+  customerIds: string[],
+): Promise<Map<string, CustomerContact>> {
+  const uniqueIds = [...new Set(customerIds.filter(Boolean))];
+  const contacts = new Map<string, CustomerContact>();
+
+  if (uniqueIds.length === 0) {
+    return contacts;
+  }
+
+  try {
+    const filters: Filter<Document>[] = [{ id: { $in: uniqueIds } }];
+    const objectIds = uniqueIds
+      .filter((id) => ObjectId.isValid(id))
+      .map((id) => new ObjectId(id));
+
+    if (objectIds.length > 0) {
+      filters.push({ _id: { $in: objectIds } });
+    }
+
+    const users = await getAuthDb()
+      .collection<Document>('user')
+      .find(
+        { $or: filters },
+        { projection: { _id: 1, id: 1, name: 1, email: 1 } },
+      )
+      .toArray();
+
+    for (const user of users) {
+      const name = typeof user.name === 'string' ? user.name : undefined;
+      const email = typeof user.email === 'string' ? user.email : undefined;
+      const contact: CustomerContact = {
+        ...(name?.trim() ? { name: name.trim() } : {}),
+        ...(email?.trim() ? { email: email.trim() } : {}),
+      };
+
+      for (const key of [user._id, user.id]) {
+        if (key !== undefined && key !== null) {
+          contacts.set(String(key), contact);
+        }
+      }
+    }
+  } catch (error) {
+    console.error('Failed to look up booking customer contacts:', error);
+  }
+
+  return contacts;
+}
+
+async function attachCustomerContacts<
+  T extends Pick<BookingWithId, 'customerId'>,
+>(items: T[]): Promise<(T & CustomerContact)[]> {
+  if (items.length === 0) {
+    return items;
+  }
+
+  const contacts = await lookupCustomerContacts(
+    items.map((item) => item.customerId),
+  );
+
+  return items.map((item) => {
+    const contact = contacts.get(item.customerId);
+    if (!contact) {
+      return item;
+    }
+
+    return {
+      ...item,
+      ...(contact.name ? { customerName: contact.name } : {}),
+      ...(contact.email ? { customerEmail: contact.email } : {}),
+    };
+  });
+}
+
 export async function createBooking(
   customer: AuthUser,
   input: CreateBookingInput,
@@ -187,7 +276,11 @@ export async function listCustomerBookings(
 ): Promise<BookingWithId[]> {
   await ensureBookingIndexes();
 
-  return bookings().find({ customerId }).sort({ createdAt: -1 }).toArray();
+  return bookings()
+    .find({ customerId })
+    .sort({ createdAt: -1 })
+    .limit(LIST_LIMIT)
+    .toArray();
 }
 
 export async function getBookingForActor(
@@ -204,6 +297,11 @@ export async function getBookingForActor(
 
   if (!isAdmin && !isOwnerCustomer && !isOwningManager) {
     throw new ApiError(403, 'You do not have access to this booking');
+  }
+
+  if (isAdmin || isOwningManager) {
+    const [enriched] = await attachCustomerContacts([booking]);
+    return enriched ?? booking;
   }
 
   return booking;
@@ -237,11 +335,24 @@ export async function cancelBooking(
   }
 
   const packageName = updated.packageSnapshot?.name?.trim() || 'your package';
-  await createNotification({
-    userId: updated.managerId,
-    type: 'booking_cancelled',
-    message: `The customer cancelled the booking for ${packageName}.`,
-  }).catch(() => undefined);
+  await Promise.allSettled([
+    createNotification({
+      userId: updated.managerId,
+      type: 'booking_cancelled',
+      message: `The customer cancelled the booking for ${packageName}.`,
+    }),
+    createNotification({
+      userId: updated.customerId,
+      type: 'booking_cancelled',
+      message: `Your booking for ${packageName} has been cancelled.`,
+    }),
+  ]).then((results) => {
+    for (const result of results) {
+      if (result.status === 'rejected') {
+        console.error('Failed to create cancellation notification:', result.reason);
+      }
+    }
+  });
 
   return updated;
 }
@@ -251,7 +362,13 @@ export async function listManagerBookings(
 ): Promise<BookingWithId[]> {
   await ensureBookingIndexes();
 
-  return bookings().find({ managerId }).sort({ createdAt: -1 }).toArray();
+  const managerBookings = await bookings()
+    .find({ managerId })
+    .sort({ createdAt: -1 })
+    .limit(LIST_LIMIT)
+    .toArray();
+
+  return attachCustomerContacts(managerBookings);
 }
 
 export async function listManagerEvents(
@@ -259,10 +376,13 @@ export async function listManagerEvents(
 ): Promise<BookingWithId[]> {
   await ensureBookingIndexes();
 
-  return bookings()
+  const events = await bookings()
     .find({ managerId, status: { $in: EVENT_STATUSES } })
     .sort({ eventDate: 1 })
+    .limit(LIST_LIMIT)
     .toArray();
+
+  return attachCustomerContacts(events);
 }
 
 function buildTransitionNotification(
@@ -338,7 +458,13 @@ async function transitionOwnedBooking(
   const notification = buildTransitionNotification(updated, to);
 
   if (notification && notification.userId) {
-    await createNotification(notification);
+    try {
+      await createNotification(notification);
+    } catch (error) {
+      // The booking transition is already committed. Notification failure
+      // should not turn a successful state change into an API error.
+      console.error('Failed to create booking transition notification:', error);
+    }
   }
 
   return updated;

@@ -955,6 +955,7 @@ export async function getManagerDetails(
 }
 
 export async function authorizeManager(
+  actorId: string,
   input: AuthorizeManagerInput,
 ): Promise<AuthorizeManagerResult> {
   let filter: DocFilter;
@@ -974,7 +975,15 @@ export async function authorizeManager(
     throw new ApiError(404, 'User not found');
   }
 
-  const alreadyManager = readString(userDoc, 'role') === 'manager';
+  const currentRole = readString(userDoc, 'role');
+  if (currentRole === 'admin' || userId === actorId) {
+    throw new ApiError(
+      409,
+      'Admin accounts cannot be converted to manager accounts',
+    );
+  }
+
+  const alreadyManager = currentRole === 'manager';
   const now = new Date();
 
   await users().updateOne(userLookupFilter(userId), {

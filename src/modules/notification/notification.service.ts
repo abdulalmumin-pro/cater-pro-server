@@ -19,6 +19,7 @@ export interface CreateNotificationInput {
 }
 
 const NOTIFICATIONS_COLLECTION = 'notifications';
+const NOTIFICATION_LIST_LIMIT = 100;
 
 function notifications(): Collection<Notification> {
   return getDb().collection<Notification>(NOTIFICATIONS_COLLECTION);
@@ -85,6 +86,7 @@ export async function listNotifications(
   return notifications()
     .find({ userId })
     .sort({ createdAt: -1 })
+    .limit(NOTIFICATION_LIST_LIMIT)
     .toArray();
 }
 

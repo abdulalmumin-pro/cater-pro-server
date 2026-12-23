@@ -35,6 +35,7 @@ export type ReviewResponse = ReviewWithId & {
 const REVIEWS_COLLECTION = 'reviews';
 const BOOKINGS_COLLECTION = 'bookings';
 const USERS_COLLECTION = 'user';
+const PACKAGE_REVIEWS_LIMIT = 100;
 
 function reviews(): Collection<Review> {
   return getDb().collection<Review>(REVIEWS_COLLECTION);
@@ -269,6 +270,7 @@ export async function listPackageReviews(
   const docs = await reviews()
     .find({ packageId: packageObjectId })
     .sort({ createdAt: -1 })
+    .limit(PACKAGE_REVIEWS_LIMIT)
     .toArray();
 
   return enrichReviews(docs);

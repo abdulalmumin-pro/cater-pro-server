@@ -67,56 +67,77 @@ export const verifyJWT = async (
     return;
   }
 
+  let payload: Awaited<ReturnType<Awaited<ReturnType<typeof loadJose>>['jwtVerify']>>['payload'];
+
   try {
     const { jwtVerify } = await loadJose();
-    const { payload } = await jwtVerify(token, await getJwks(), {
+    const verified = await jwtVerify(token, await getJwks(), {
       issuer: authUrl,
       audience: authUrl,
     });
-
-    const userId = typeof payload.id === 'string' ? payload.id.trim() : '';
-    if (!userId) {
-      res.status(401).json({ success: false, message: 'Invalid or expired token' });
-      return;
-    }
-
-    if (payload.isActive === false) {
-      res.status(403).json({ success: false, message: 'Account is inactive' });
-      return;
-    }
-
-    const tokenRole = payload.role as Role;
-    let role: Role = VALID_ROLES.includes(tokenRole) ? tokenRole : 'customer';
-    let isActive = true;
-
-    // Keep deactivation and role changes effective immediately instead of
-    // waiting for the current token to expire.
-    const account = await findAuthAccount(userId);
-    if (account) {
-      if (account.isActive === false) {
-        res.status(403).json({ success: false, message: 'Account is inactive' });
-        return;
-      }
-      if (
-        typeof account.role === 'string' &&
-        VALID_ROLES.includes(account.role as Role)
-      ) {
-        role = account.role as Role;
-      }
-    }
-
-    req.user = {
-      id: userId,
-      email: String(payload.email ?? ''),
-      role,
-      isActive,
-    } satisfies AuthUser;
-
-    next();
+    payload = verified.payload;
   } catch (error) {
     console.error('JWT verification failed:', error);
     res.status(401).json({ success: false, message: 'Invalid or expired token' });
+    return;
   }
+
+  const userId = typeof payload.id === 'string' ? payload.id.trim() : '';
+  if (!userId) {
+    res.status(401).json({ success: false, message: 'Invalid or expired token' });
+    return;
+  }
+
+  if (payload.isActive === false) {
+    res.status(403).json({ success: false, message: 'Account is inactive' });
+    return;
+  }
+
+  const tokenRole = payload.role as Role;
+  let role: Role = VALID_ROLES.includes(tokenRole) ? tokenRole : 'customer';
+
+  // Keep deactivation, deletion, and role changes effective immediately instead
+  // of waiting for the current token to expire.
+  let account: Document | null;
+  try {
+    account = await findAuthAccount(userId);
+  } catch (error) {
+    console.error('Auth account lookup failed:', error);
+    res.status(503).json({
+      success: false,
+      message: 'Authentication service is temporarily unavailable. Please try again.',
+    });
+    return;
+  }
+
+  if (!account) {
+    res.status(401).json({
+      success: false,
+      message: 'Account not found or has been removed',
+    });
+    return;
+  }
+
+  if (account.isActive === false) {
+    res.status(403).json({ success: false, message: 'Account is inactive' });
+    return;
+  }
+
+  if (
+    typeof account.role === 'string' &&
+    VALID_ROLES.includes(account.role as Role)
+  ) {
+    role = account.role as Role;
+  }
+
+  req.user = {
+    id: userId,
+    email: String(payload.email ?? ''),
+    role,
+    isActive: true,
+  } satisfies AuthUser;
+
+  next();
 };
 
 export const requireRole = (...roles: Role[]) => {

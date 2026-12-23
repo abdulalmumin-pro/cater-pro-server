@@ -1,6 +1,7 @@
 import {
   ObjectId,
   type Collection,
+  type Document,
   type Filter,
   type FilterOperators,
   type Sort,
@@ -241,20 +242,18 @@ async function findManagerInfo(
     }
   }
 
+  const authConditions: Filter<Document>[] = [{ id: managerId }];
+
+  if (ObjectId.isValid(managerId)) {
+    const objectId = new ObjectId(managerId);
+    authConditions.push({ _id: objectId }, { userId: objectId });
+  } else {
+    authConditions.push({ _id: managerId as unknown as ObjectId });
+  }
+
   const authUser = await getAuthDb()
     .collection('user')
-    .findOne(
-      {
-        $or: [
-          { _id: managerId },
-          { id: managerId },
-          ...(ObjectId.isValid(managerId)
-            ? [{ _id: new ObjectId(managerId) }]
-            : []),
-        ],
-      },
-      { projection },
-    );
+    .findOne({ $or: authConditions }, { projection });
 
   return (authUser as Record<string, unknown> | null) ?? null;
 }

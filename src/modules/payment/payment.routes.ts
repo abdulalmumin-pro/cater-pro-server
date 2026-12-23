@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { requireRole, verifyJWT } from '../../middlewares/auth';
 import { validate } from '../../middlewares/validate';
 import {
+  handlePaymentCallback,
   initiatePayment,
   listAllTransactions,
   listManagerPayments,
@@ -15,6 +16,8 @@ import {
 
 const router = Router();
 
+router.post('/callback/:outcome', handlePaymentCallback);
+router.get('/callback/:outcome', handlePaymentCallback);
 router.post(
   '/initiate',
   verifyJWT,
