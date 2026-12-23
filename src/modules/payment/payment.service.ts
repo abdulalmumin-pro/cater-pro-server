@@ -296,6 +296,7 @@ function mapGatewayStatus(rawStatus: string | undefined): PaymentStatus {
       'EXPIRED',
       'INVALID',
       'INVALID_TRANSACTION',
+      'NO_TRANSACTION_FOUND',
       'DECLINED',
     ].includes(normalized)
   ) {
@@ -336,7 +337,7 @@ export async function verifyWithGateway(
       store_passwd: config.storePassword,
       format: 'json',
     });
-    url = `${baseUrl}/validator/api/transactionSearchAPI.php?${params.toString()}`;
+    url = `${baseUrl}/validator/api/merchantTransIDvalidationAPI.php?${params.toString()}`;
   }
 
   const response = await fetchGatewayJson(url, { method: 'GET' });
@@ -352,6 +353,14 @@ export async function verifyWithGateway(
     throw new ApiError(
       502,
       'The payment gateway returned an unreadable verification response. Please try again.',
+    );
+  }
+
+  const apiConnect = pickString(response.payload, ['APIConnect'])?.toUpperCase();
+  if (apiConnect && apiConnect !== 'DONE') {
+    throw new ApiError(
+      502,
+      'The payment gateway could not validate this transaction right now. Please try again.',
     );
   }
 
